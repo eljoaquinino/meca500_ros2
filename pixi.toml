@@ -1,0 +1,48 @@
+[workspace]
+name = "meca500_ros2"
+description = "Meca500 path planning with ROS 2 Jazzy and MoveIt 2 (simulation only)"
+channels = ["robostack-jazzy", "conda-forge"]
+platforms = ["linux-64"]
+
+# Make the colcon overlay (install/) active for every `pixi run` / `pixi shell`,
+# once it exists. See scripts/activate.sh.
+[activation]
+scripts = ["scripts/activate.sh"]
+
+[dependencies]
+python = "3.12.*"
+
+# ROS 2 Jazzy and the planning/control stack used by later phases.
+ros-jazzy-desktop = "*"              # rclpy, RViz, robot_state_publisher, launch, tf2
+ros-jazzy-moveit = "*"               # move_group, KDL kinematics, RViz plugin
+ros-jazzy-ros2-control = "*"         # controller_manager, mock_components (mock mode)
+ros-jazzy-ros2-controllers = "*"     # joint_trajectory_controller, joint_state_broadcaster
+ros-jazzy-control-msgs = "*"         # FollowJointTrajectory action
+ros-jazzy-xacro = "*"
+ros-jazzy-rosbag2 = "*"              # D19 bag recording
+
+# Build tools. Everything comes from the lockfile, nothing from the system.
+colcon-common-extensions = "*"
+cmake = "*"
+make = "*"
+c-compiler = "*"
+cxx-compiler = "*"
+setuptools = "<80"                   # >=80 drops `develop --editable`, used by colcon --symlink-install
+
+# Test and lint tools (standard ROS 2 ament linters).
+pytest = "*"
+ros-jazzy-ament-lint-auto = "*"
+ros-jazzy-ament-lint-common = "*"    # copyright, flake8, pep257, xmllint, lint_cmake, ...
+
+[pypi-dependencies]
+mecademicpy = "*"                    # Mecademic Python API (driver, phase 3+)
+
+[tasks]
+build = "colcon build --symlink-install"
+test = { cmd = "colcon test --event-handlers console_direct+ && colcon test-result --verbose", depends-on = ["build"] }
+# Same linters `colcon test` runs per package, invoked directly over the whole tree.
+lint = "ament_copyright src && ament_flake8 src && ament_pep257 src && ament_xmllint src && ament_lint_cmake src"
+# Offline gate: everything a future CI runner would execute.
+# TODO(hosted-ci): wire `pixi run check` into an approved runner (e.g. GitHub Actions)
+# using this lockfile. No hosted pipeline in the initial scope (design D38).
+check = { depends-on = ["lint", "test"] }

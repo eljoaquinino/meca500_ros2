@@ -1,0 +1,12 @@
+# Generated locally (design D26)
+.pixi/
+build/
+install/
+log/
+recordings/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/

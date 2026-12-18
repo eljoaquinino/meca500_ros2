@@ -1,0 +1,42 @@
+# meca500_ros2
+
+Meca500 R4 path planning with ROS 2 Jazzy and MoveIt 2. **Simulation only**: offline mock
+and the Meca500 controller's real-time simulation. Physical execution is out of scope.
+
+Design baseline: [`docs/design.md`](docs/design.md).
+
+## Setup
+
+Requires only [Pixi](https://pixi.sh) on Linux x86-64. ROS, MoveIt, compilers and colcon
+all come from the locked environment (`pixi.lock`); no system ROS install is used.
+
+```bash
+pixi install --locked   # resolve the exact locked environment
+pixi run build          # colcon build --symlink-install
+pixi run test           # build, then colcon test
+pixi run lint           # ament linters (copyright, flake8, pep257, xmllint, lint_cmake)
+pixi run check          # lint + test (offline gate)
+```
+
+`pixi run` / `pixi shell` automatically overlay `install/` once it has been built
+(`scripts/activate.sh`).
+
+## Packages
+
+| Package | Role |
+|---|---|
+| `meca500_description` | Robot model (Xacro, meshes) |
+| `meca500_moveit_config` | MoveIt configuration |
+| `meca500_driver` | Python `FollowJointTrajectory` driver via `mecademicpy` |
+| `meca500_bringup` | `mock.launch.py` / `simulation.launch.py` entry points |
+
+## Status
+
+Phase 1 of 8: repository, environment and package skeletons.
+
+TODO(hosted-ci): run `pixi run check` on an approved CI runner. Not set up yet.
+
+## License
+
+BSD-3-Clause, see [`LICENSE`](LICENSE). Files imported from other projects keep their
+original license notices.
