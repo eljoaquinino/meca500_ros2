@@ -5,12 +5,22 @@
   <version>0.0.0</version>
   <description>Meca500 R4 robot model: Xacro/URDF, meshes and model display launch.</description>
   <maintainer email="eljoaquinino@gmail.com">Joaquín A. Gómez</maintainer>
-  <license>BSD-3-Clause</license>
+  <!-- Imported from the mecademic-ros fork (upstream: Maxime Riera), Apache-2.0.
+       See docs/provenance.md. -->
+  <license>Apache-2.0</license>
+  <author email="maxime.riera@mecademic.com">Maxime Riera</author>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>joint_state_publisher_gui</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>xacro</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

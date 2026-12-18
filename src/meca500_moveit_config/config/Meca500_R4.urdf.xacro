@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="Meca500_R4">
+    <xacro:arg name="initial_positions_file" default="initial_positions.yaml" />
+
+    <!-- Import Meca500_R4 urdf file -->
+    <xacro:include filename="$(find meca500_description)/urdf/meca500.urdf.xacro" />
+
+    <!-- Import control_xacro -->
+    <xacro:include filename="Meca500_R4.ros2_control.xacro" />
+
+
+    <xacro:Meca500_R4_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"/>
+
+</robot>

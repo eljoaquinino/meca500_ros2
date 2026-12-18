@@ -32,11 +32,19 @@ pixi run check          # lint + test (offline gate)
 
 ## Status
 
-Phase 1 of 8: repository, environment and package skeletons.
+Phase 2 of 8: mock baseline restored, RViz verified.
+
+```bash
+pixi run build
+pixi run ros2 launch meca500_bringup mock.launch.py              # with RViz
+pixi run ros2 launch meca500_bringup mock.launch.py use_rviz:=false
+```
+
+Imported assets and their licenses: [`docs/provenance.md`](docs/provenance.md).
 
 TODO(hosted-ci): run `pixi run check` on an approved CI runner. Not set up yet.
 
 ## License
 
 BSD-3-Clause, see [`LICENSE`](LICENSE). Files imported from other projects keep their
-original license notices.
+original license notices (`meca500_description` is Apache-2.0).

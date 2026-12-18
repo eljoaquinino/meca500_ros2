@@ -1,0 +1,9 @@
+# Default initial positions for Meca500_R4's ros2_control fake system
+
+initial_positions:
+  meca_axis_1: 0
+  meca_axis_2: 0
+  meca_axis_3: 0
+  meca_axis_4: 0
+  meca_axis_5: 0.5
+  meca_axis_6: 0

@@ -1,0 +1,25 @@
+moveit_setup_assistant_config:
+  urdf:
+    package: meca500_description
+    relative_path: urdf/meca500.urdf.xacro
+  srdf:
+    relative_path: config/Meca500_R4.srdf
+  package_settings:
+    author_name: Joaquin Gomez
+    author_email: jgomez@bnl.gov
+    generated_timestamp: 1796835812
+  control_xacro:
+    command:
+      - position
+    state:
+      - position
+      - velocity
+  modified_urdf:
+    xacros:
+      - control_xacro
+  control_xacro:
+    command:
+      - position
+    state:
+      - position
+      - velocity

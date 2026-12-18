@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!-- Copyright 2026 The mecademic-ros contributors. Licensed under Apache-2.0 (see LICENSE).
+     Modified 2026 by Joaquín A. Gómez: removed the include and commented block for the
+     excluded meca500_hardware ros2_control plugin. See docs/provenance.md. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="Meca500_R4">
+
+  <xacro:include filename="meca500_macro.xacro"/>
+
+  <link name="world"/>
+
+  <xacro:meca500 parent="world">
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </xacro:meca500>
+
+  <!-- No ros2_control block here: the model carries geometry only. The mock
+       hardware block lives in meca500_moveit_config (Meca500_R4.ros2_control.xacro). -->
+
+</robot>
