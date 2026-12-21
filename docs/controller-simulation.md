@@ -13,7 +13,7 @@ Neither ROS nor this driver is a safety-rated interlock.
 
 | | Version | Notes |
 |---|---|---|
-| Controller | Meca500 R4, firmware 11.3.3 | Reported by the user; connected checks pending |
+| Controller | Meca500 R4, firmware 11.3.3 | Firmware 11.3.3.12637; manual checks M1-M8 done (below) |
 | `mecademicpy` | 3.0.3 (PyPI, `pixi.lock`) | API inspected in the installed package |
 | Minimum firmware | 11.1.5 | Older firmware reports simulation only as on/off (legacy status): real-time and fast cannot be told apart, so startup is refused |
 
@@ -58,13 +58,15 @@ The driver never resets errors or safety stops itself (D04).
 2. Verify stopped: fresh status reports end-of-block (not moving, queue empty).
 3. `DeactivateRobot` and verify deactivated. Only a robot this driver activated is deactivated;
    after a refusal the driver leaves the controller as it found it.
-4. Disable the connection watchdog, then disconnect. Simulation stays enabled (D30).
+4. Disable the connection watchdog, wait until a fresh status confirms it is off, then
+   disconnect. Simulation stays enabled (D30).
 
 Each step runs even if an earlier one failed. Problems are logged as `shutdown: ...` errors,
 the final state is `DISCONNECTED` with "shutdown finished with problems", and the process exits
 with code 1. If the connection was lost while activated, the stop is reported **unconfirmed**.
-The total is bounded (116 s worst case with the default timeouts; normally a few seconds); the
-launch file allows 125 s before SIGTERM.
+Normally shutdown takes well under a second. The driver waits at most 30 s for it; if that
+is exceeded it exits with code 1 ("controller state unknown") and the controller's watchdog
+takes over. The launch file allows 35 s before SIGTERM.
 
 ## Configuration
 
@@ -86,28 +88,37 @@ pixi run ros2 topic echo /meca500/driver_state --qos-durability transient_local
 
 ## Phase 3 manual verification
 
-Run on the machine connected to the controller. MecaPortal open in monitoring mode. Record
-firmware, `mecademicpy` version and effective YAML with each run.
+Done 2026-12-21 on Meca500 R4, firmware 11.3.3.12637, `mecademicpy` 3.0.3, default YAML.
+MecaPortal in monitoring mode.
 
-| # | Setup | Command / action | Expected |
-|---|---|---|---|
-| M1 | Deactivated, simulation off, no error | Launch | `READY`; MecaPortal shows real-time simulation enabled, robot activated and homed; arm does not physically move |
-| M2 | After M1 | Ctrl-C | `READY -> DISCONNECTED: shutdown complete`, exit code 0; MecaPortal shows deactivated, simulation still enabled, **no** safety stop / connection-dropped condition |
-| M3 | After M2 (real-time sim already on) | Launch, then Ctrl-C | `READY`, no `ActivateSim` needed; clean shutdown |
-| M4 | Controller in error, or safety stop awaiting reset (e.g. after reboot) | Launch | `FAULT: ... reset it in MecaPortal`; nothing activated; Ctrl-C exits 0 |
-| M5 | Activated in MecaPortal (control mode), then MecaPortal back to monitoring | Launch | `FAULT: robot is already activated`; robot left activated |
-| M6 | Fast simulation enabled, deactivated | Launch | `FAULT: fast simulation is active` (verifies the controller reports `2` for fast) |
-| M7 | MecaPortal in control mode | Launch | `FAULT: connect ... monitoring mode?` |
-| M8 | During startup (activating/homing) | Ctrl-C | Startup stops between steps; robot deactivated; clean shutdown |
+| # | Setup | Command / action | Expected | Result |
+|---|---|---|---|---|
+| M1 | Deactivated, simulation off, no error | Launch | `READY`; real-time simulation on, robot activated and homed; arm does not move | Pass (`READY`, `sim: 1`); run began with simulation possibly already on, so the `ActivateSim` path is not separately confirmed |
+| M2 | After M1 | Ctrl-C | `READY -> DISCONNECTED: shutdown complete`, exit 0; deactivated, simulation still on, no safety stop | Pass (the quick-Ctrl-C stop seen once, below, is fixed) |
+| M3 | Real-time simulation already on | Launch, then Ctrl-C | `READY`, no `ActivateSim`; clean shutdown | Pass |
+| M4 | Safety stop active (E-STOP pressed) | Launch | `FAULT: ... reset it in MecaPortal`; nothing activated; Ctrl-C exits 0 | Pass (`mask 0x1`); after RESET the driver reached `READY`. Controller reboot and controller-error cases not run |
+| M5 | Robot activated in MecaPortal, then monitoring mode | Launch | `FAULT: robot is already activated`; robot left activated | Pass |
+| M6 | Fast simulation, deactivated | Launch | `FAULT: fast simulation is active` | Pass |
+| M7 | MecaPortal in control mode | Launch | `FAULT: connect ... monitoring mode?` | Pass |
+| M8 | During startup | Ctrl-C | Startup stops between steps; robot deactivated; clean shutdown | Pass (aborted before `homing` and before `read real-time data`) |
 
-## Unverified assumptions (to be confirmed by the manual checks)
+Finding: after a fast Ctrl-C a "Control connection dropped" safety stop was seen once. Shutdown
+now waits for the controller to report the watchdog off before disconnecting (step 4). Repeated
+quick Ctrl-C and M8 runs afterwards showed no stop, so the unconfirmed disable was likely the
+cause (not proven: the original stop was seen only once).
 
-- Firmware 11.3.3 sends the JSON status, and its `simMode` distinguishes real-time (1) from
-  fast (2) (M6).
-- Disabling the watchdog before disconnecting avoids a connection-dropped safety stop (M2).
-- `RobotSafetyStatus.stop_mask` is populated on Meca500 firmware 11.3.3 and covers the
-  post-reboot reset condition (M4).
+## Assumptions
+
+Confirmed on firmware 11.3.3:
+
+- The JSON status is sent and `simMode` distinguishes real-time (1) from fast (2) (M6).
+- `RobotSafetyStatus.stop_mask` is populated and reports an active E-STOP (M4).
+- `SetMonitoringInterval(0.01)` is accepted (every run reached `READY`).
+- Simulation persists across disconnection (M3 and later runs).
+
+Still unverified:
+
+- That the confirmed watchdog disable is what prevents the connection-dropped stop (above).
+- That `stop_mask` covers the post-reboot reset condition (reboot not tested).
 - End-of-block after `ClearMotion` indicates "stopped" (no motion in phase 3, so trivially
   true here; revisited with motion in phases 5 and 6).
-- `SetMonitoringInterval` accepts 0.01 s (D18) and activation resets it (SDK documentation).
-- Simulation persistence across disconnection (M3 checks the reconnect path).

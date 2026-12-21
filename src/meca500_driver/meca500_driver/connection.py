@@ -252,12 +252,18 @@ class RobotConnection:
         except MecademicException as e:
             report.problem(f'shutdown step failed: {e}')
         finally:
-            # Disable the watchdog before closing, so a deliberate disconnect is not reported
-            # as a dropped connection (unverified on firmware; see docs).
+            # Disable the watchdog, and confirm the controller applied it, before closing so a
+            # deliberate disconnect is not reported as a dropped connection.
             if self._watchdog_enabled:
                 try:
                     robot.AutoConnectionWatchdog(False, 0)
                     self._watchdog_enabled = False
+                    # The disable is non-blocking: closing the sockets before the controller
+                    # has applied it raises a connection-dropped safety stop. Wait for it.
+                    if not self._wait_watchdog_off():
+                        report.problem('watchdog still enabled after disable request: '
+                                       'disconnecting anyway (connection-dropped safety stop '
+                                       'possible)')
                 except MecademicException as e:
                     report.problem(f'could not disable watchdog: {e}')
             try:
@@ -267,6 +273,18 @@ class RobotConnection:
             self._robot = None
             self._activation_sent = False
         return report
+
+    def _wait_watchdog_off(self):
+        """Poll fresh status until the controller reports the watchdog disabled, or timeout."""
+        deadline = time.monotonic() + self._cfg.command_timeout_s
+        while True:
+            status = self._robot.GetStatusRobot(synchronous_update=True,
+                                                timeout=self._cfg.command_timeout_s)
+            if not status.connection_watchdog_enabled:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(self._cfg.monitoring_interval_s)
 
     def _wait_stopped(self):
         """Poll fresh status until end-of-block (not moving, queue empty) or timeout."""

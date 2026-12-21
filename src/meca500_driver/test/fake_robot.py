@@ -65,6 +65,9 @@ class FakeRobot:
         self.stops_after_clear = True   # False: end-of-block never reported after ClearMotion
         self.monitoring_interval = None
         self.dropped_with_watchdog = False  # disconnected while the watchdog was enabled
+        self.watchdog_off_delay = 0     # status reads before a watchdog disable takes effect
+        self.watchdog_off_never = False  # the controller never applies the disable
+        self._pending_off = None
         self._timestamp_us = 1_000_000
 
     # Helpers ---------------------------------------------------------------------------
@@ -103,7 +106,14 @@ class FakeRobot:
 
     def AutoConnectionWatchdog(self, enable, timeout=0, message=None):
         self._call('AutoConnectionWatchdog')
-        self.status.connection_watchdog_enabled = bool(enable or timeout > 0)
+        if enable or timeout > 0:
+            self.status.connection_watchdog_enabled = True
+            self._pending_off = None
+        elif not self.watchdog_off_never:
+            # Non-blocking like the real command: applied only after some later status reads.
+            self._pending_off = self.watchdog_off_delay
+            if self._pending_off == 0:
+                self.status.connection_watchdog_enabled = False
 
     # Information -----------------------------------------------------------------------
 
@@ -113,6 +123,10 @@ class FakeRobot:
 
     def GetStatusRobot(self, synchronous_update=False, timeout=None):
         self._call('GetStatusRobot')
+        if self._pending_off:
+            self._pending_off -= 1
+            if self._pending_off == 0:
+                self.status.connection_watchdog_enabled = False
         return self.status.copy()
 
     def GetSafetyStatus(self, synchronous_update=False, timeout=None):

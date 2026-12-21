@@ -50,7 +50,7 @@ STARTUP = ['Connect', 'GetRobotInfo', 'GetStatusRobot', 'GetSafetyStatus',
            'GetStatusRobot', 'GetSafetyStatus']            # final verification
 SHUTDOWN = ['GetStatusRobot', 'ClearMotion', 'WaitMotionCleared', 'GetStatusRobot',
             'DeactivateRobot', 'WaitDeactivated', 'GetStatusRobot',
-            'AutoConnectionWatchdog', 'Disconnect']
+            'AutoConnectionWatchdog', 'GetStatusRobot', 'Disconnect']
 
 
 def make(robot):
@@ -205,6 +205,27 @@ def test_orderly_shutdown_clears_deactivates_disables_watchdog_and_keeps_sim():
     assert robot.status.simulation_mode == REAL_TIME  # never DeactivateSim (D30)
 
 
+def test_shutdown_waits_until_controller_applies_watchdog_disable():
+    robot = FakeRobot()
+    robot.watchdog_off_delay = 3    # the disable takes effect only after three status reads
+    conn = make(robot)
+    initialize(conn)
+    report = conn.shutdown()
+    assert report.clean, report.messages
+    assert not robot.dropped_with_watchdog
+
+
+def test_shutdown_reports_watchdog_disable_never_confirmed():
+    robot = FakeRobot()
+    robot.watchdog_off_never = True
+    conn = make(robot)
+    initialize(conn)
+    report = conn.shutdown()
+    assert not report.clean
+    assert any('watchdog' in m for m in report.messages)
+    assert not robot.connected      # still disconnects
+
+
 def test_shutdown_reports_unconfirmed_stop():
     robot = FakeRobot()
     conn = make(robot)
@@ -233,7 +254,7 @@ def test_shutdown_continues_after_command_failure():
     robot.fail['DeactivateRobot'] = CommunicationError('lost')
     report = conn.shutdown()
     assert not report.clean
-    assert robot.calls[-2:] == ['AutoConnectionWatchdog', 'Disconnect']
+    assert robot.calls[-3:] == ['AutoConnectionWatchdog', 'GetStatusRobot', 'Disconnect']
 
 
 def test_shutdown_without_initialize_is_a_no_op():

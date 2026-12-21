@@ -58,10 +58,9 @@ STATE_QOS = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
                        durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
-def shutdown_budget_s(cfg):
-    """Worst case for the worker to finish: the longest startup step plus every shutdown step."""
-    return (cfg.connect_timeout_s + cfg.activate_timeout_s + cfg.home_timeout_s
-            + cfg.fresh_data_timeout_s + 8 * cfg.command_timeout_s)
+# How long the node waits for the worker to finish shutting down. Normal shutdown takes well
+# under a second. If it is exceeded the node exits with an error, "controller state unknown".
+SHUTDOWN_BUDGET_S = 30.0
 
 
 class Meca500Driver(Node):
@@ -167,7 +166,7 @@ def main(args=None):
 
     signal.signal(signal.SIGINT, busy)
     signal.signal(signal.SIGTERM, busy)
-    budget = shutdown_budget_s(node.config)
+    budget = SHUTDOWN_BUDGET_S
     node.get_logger().info(f'shutting down (at most {budget:.0f} s)')
     clean = node.request_shutdown(timeout=budget)
     executor.shutdown(timeout_sec=1.0)

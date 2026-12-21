@@ -33,7 +33,7 @@ pixi run check          # lint + test (offline gate)
 ## Status
 
 Phase 3 of 8: controller connection, verified real-time simulation startup and shutdown
-(offline tests pass; manual MecaPortal verification pending). No trajectory execution yet.
+(offline tests and manual MecaPortal checks pass). No trajectory execution yet.
 
 ```bash
 pixi run build

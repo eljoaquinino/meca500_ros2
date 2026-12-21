@@ -44,9 +44,9 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-# Bounded worst-case driver shutdown (meca500_driver.node.shutdown_budget_s with the default
-# driver.yaml is 116 s) plus margin. Without this, launch sends SIGTERM after 5 s.
-SHUTDOWN_GRACE_S = '125'
+# Driver shutdown budget (meca500_driver.node.SHUTDOWN_BUDGET_S, 30 s) plus margin. Without
+# this, launch sends SIGTERM after 5 s.
+SHUTDOWN_GRACE_S = '35'
 
 
 def driver(context):
