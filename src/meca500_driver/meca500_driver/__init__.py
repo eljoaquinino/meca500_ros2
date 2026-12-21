@@ -27,4 +27,4 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
-"""Meca500 ROS 2 driver (skeleton; node and executor arrive in later phases)."""
+"""Meca500 ROS 2 driver: mecademicpy connection to the controller's real-time simulation."""

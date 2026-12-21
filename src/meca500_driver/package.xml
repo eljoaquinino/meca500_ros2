@@ -7,6 +7,11 @@
   <maintainer email="eljoaquinino@gmail.com">Joaquín A. Gómez</maintainer>
   <license>BSD-3-Clause</license>
 
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <!-- mecademicpy comes from PyPI via pixi.toml (no rosdep key). -->
+
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
   <test_depend>ament_pep257</test_depend>

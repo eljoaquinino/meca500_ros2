@@ -10,6 +10,7 @@ setup(
         # Register the package in the ament index so ROS tools can find it.
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/config', ['config/driver.yaml']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -18,5 +19,5 @@ setup(
     description='Python FollowJointTrajectory driver for the Meca500 real-time simulation.',
     license='BSD-3-Clause',
     extras_require={'test': ['pytest']},
-    entry_points={'console_scripts': []},
+    entry_points={'console_scripts': ['driver_node = meca500_driver.node:main']},
 )

@@ -1,0 +1,11 @@
+# meca500_driver settings (design D28, D29). Validated at startup, fixed while running.
+# The controller address lives in meca500_bringup/config/simulation.yaml.
+# Times in seconds.
+meca500_driver:
+  ros__parameters:
+    connect_timeout_s: 5.0       # TCP connection attempt
+    command_timeout_s: 5.0       # one status query or short state change
+    activate_timeout_s: 30.0     # ActivateRobot (mecademicpy default for Meca500)
+    home_timeout_s: 40.0         # Home (mecademicpy default)
+    monitoring_interval_s: 0.01  # D18: 100 Hz monitoring
+    fresh_data_timeout_s: 1.0    # startup needs an advancing controller timestamp within this

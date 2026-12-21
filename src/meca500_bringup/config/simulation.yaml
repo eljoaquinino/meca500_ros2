@@ -1,0 +1,6 @@
+# Controller-simulation settings (design D28). Precedence, lowest to highest:
+#   meca500_driver/config/driver.yaml  <  this file  <  launch overrides (robot_ip:=...).
+# Recording choices (phase 7) and RViz enablement (phase 4) will be added here.
+meca500_driver:
+  ros__parameters:
+    robot_ip: 192.168.0.100   # Meca500 factory default; set to your controller's address

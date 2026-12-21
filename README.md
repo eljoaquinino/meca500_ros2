@@ -32,13 +32,20 @@ pixi run check          # lint + test (offline gate)
 
 ## Status
 
-Phase 2 of 8: mock baseline restored, RViz verified.
+Phase 3 of 8: controller connection, verified real-time simulation startup and shutdown
+(offline tests pass; manual MecaPortal verification pending). No trajectory execution yet.
 
 ```bash
 pixi run build
 pixi run ros2 launch meca500_bringup mock.launch.py              # with RViz
 pixi run ros2 launch meca500_bringup mock.launch.py use_rviz:=false
+# Controller simulation (driver only in phase 3). MecaPortal must be in monitoring mode.
+pixi run ros2 launch meca500_bringup simulation.launch.py robot_ip:=192.168.0.100
+pixi run ros2 topic echo /meca500/driver_state --qos-durability transient_local
 ```
+
+Operating the controller simulation, startup refusals and what to do in MecaPortal:
+[`docs/controller-simulation.md`](docs/controller-simulation.md).
 
 Imported assets and their licenses: [`docs/provenance.md`](docs/provenance.md).
 
