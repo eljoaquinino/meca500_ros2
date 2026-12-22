@@ -28,6 +28,7 @@
 
 """Startup and shutdown policy (D03, D04, D30, D31) exercised against the fake controller."""
 
+import math
 import threading
 
 from fake_robot import FakeRobot
@@ -35,19 +36,23 @@ from meca500_driver.config import DriverConfig
 from meca500_driver.connection import (
     InitAborted, InitError, ResetRequired, RobotConnection, StartupRefused)
 from mecademicpy.mx_robot_def import MxRobotSimulationMode as SimMode
+from mecademicpy.mx_robot_def import MxRobotStatusCode as StatusCode
 from mecademicpy.robot_classes import CommunicationError, SetRtcMode, TimeoutException
 import pytest
 
 REAL_TIME = SimMode.MX_SIM_MODE_REAL_TIME
 FAST = SimMode.MX_SIM_MODE_FAST
-# Short bounds so failure paths finish quickly.
-CONFIG = DriverConfig(robot_ip='10.0.0.5', command_timeout_s=0.05, fresh_data_timeout_s=0.05)
+# Short bounds so failure paths finish quickly. The fresh-data bound must allow a few real
+# 10 ms cycles of the fake's feed thread.
+CONFIG = DriverConfig(robot_ip='10.0.0.5', command_timeout_s=0.05, fresh_data_timeout_s=0.5)
 
-STARTUP = ['Connect', 'GetRobotInfo', 'GetStatusRobot', 'GetSafetyStatus',
+STARTUP = ['RegisterCallbacks', 'Connect', 'GetRobotInfo', 'GetStatusRobot', 'GetSafetyStatus',
            'AutoConnectionWatchdog', 'ActivateSim', 'WaitSimActivated',
            'GetStatusRobot', 'GetSafetyStatus',            # verified right before activation
-           'ActivateRobot', 'WaitActivated', 'Home', 'WaitHomed', 'SetMonitoringInterval',
-           'GetStatusRobot', 'GetSafetyStatus']            # final verification
+           'ActivateRobot', 'WaitActivated', 'Home', 'WaitHomed',
+           'SetMonitoringInterval', 'SetRealTimeMonitoring',
+           'GetStatusRobot', 'GetSafetyStatus',            # final verification
+           'GetRealTimeMonitoring']
 SHUTDOWN = ['GetStatusRobot', 'ClearMotion', 'WaitMotionCleared', 'GetStatusRobot',
             'DeactivateRobot', 'WaitDeactivated', 'GetStatusRobot',
             'AutoConnectionWatchdog', 'GetStatusRobot', 'Disconnect']
@@ -61,21 +66,22 @@ def initialize(conn):
     conn.initialize(abort=threading.Event())
 
 
-def without_rt(calls):
-    return [c for c in calls if c != 'GetRtTargetJointPos']
-
-
 # Startup: success -------------------------------------------------------------------------
 
 def test_startup_from_deactivated_enables_real_time_sim_then_activates_and_homes():
     robot = FakeRobot()
-    initialize(make(robot))
-    assert without_rt(robot.calls) == STARTUP
-    assert robot.calls[-1] == 'GetRtTargetJointPos'     # freshness checked last
+    conn = make(robot)
+    initialize(conn)
+    assert robot.calls == STARTUP
     s = robot.status
     assert (s.activation_state, s.homing_state, s.simulation_mode) == (True, True, REAL_TIME)
     assert s.connection_watchdog_enabled
     assert robot.monitoring_interval == CONFIG.monitoring_interval_s
+    # Exactly the measured position and velocity are enabled (the set is replaced, not added).
+    assert robot.rt_monitoring == {StatusCode.MX_ST_RT_JOINT_POS, StatusCode.MX_ST_RT_JOINT_VEL}
+    # Ready only after new samples arrived through the real feedback path.
+    assert conn.feedback.new_count >= 2
+    conn.shutdown()
 
 
 def test_connect_uses_control_mode_async_no_rtc_change_and_no_auto_disconnect():
@@ -112,7 +118,8 @@ def test_startup_refuses_and_changes_nothing(kwargs, error, words):
     with pytest.raises(error, match=words):
         initialize(conn)
     mutations = {'AutoConnectionWatchdog', 'ActivateSim', 'ActivateRobot', 'Home',
-                 'SetMonitoringInterval', 'ClearMotion', 'DeactivateRobot'}
+                 'SetMonitoringInterval', 'SetRealTimeMonitoring', 'ClearMotion',
+                 'DeactivateRobot'}
     assert not mutations & set(robot.calls)
     # Shutdown after a refusal only disconnects: it leaves the controller as it found it.
     report = conn.shutdown()
@@ -162,11 +169,84 @@ def test_sim_lost_between_verification_and_activation_never_activates():
     assert 'ActivateRobot' not in robot.calls
 
 
-def test_stale_feedback_fails_startup():
+# Startup: feedback must be fresh, measured and complete -----------------------------------
+
+def test_repeated_timestamps_fail_startup():
     robot = FakeRobot()
-    robot.feedback_advances = False
+    robot.feedback_advances = False      # cycles keep coming, but nothing new
+    conn = make(robot)
     with pytest.raises(InitError, match='fresh'):
-        initialize(make(robot))
+        initialize(conn)
+    assert conn.feedback.new_count <= 1  # at most the first sample, never a repeat
+    conn.shutdown()
+
+
+def test_silent_feed_fails_startup():
+    robot = FakeRobot()
+    robot.cycles_running = False
+    conn = make(robot)
+    with pytest.raises(InitError, match='fresh'):
+        initialize(conn)
+    assert conn.feedback.new_count == 0
+    conn.shutdown()
+
+
+def test_cycles_without_velocity_are_incomplete_and_fail_startup():
+    robot = FakeRobot()
+    robot.withhold = {StatusCode.MX_ST_RT_JOINT_VEL}
+    conn = make(robot)
+    with pytest.raises(InitError, match='fresh'):
+        initialize(conn)
+    assert conn.feedback.new_count == 0
+    assert conn.feedback.take_stats().incomplete > 0
+    conn.shutdown()
+
+
+def test_real_time_monitoring_not_applied_fails_startup():
+    robot = FakeRobot()
+    robot.rt_monitoring_ignored = True
+    conn = make(robot)
+    with pytest.raises(InitError, match='real-time monitoring'):
+        initialize(conn)
+    conn.shutdown()
+
+
+def test_feedback_is_measured_joint_data_in_radians():
+    robot = FakeRobot()
+    robot.joints_deg = [10.0, -20.0, 30.0, -40.0, 50.0, -60.0]
+    robot.joint_vel_deg = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    samples = []
+    conn = make(robot)
+    conn.feedback._listener = samples.append
+    initialize(conn)
+    conn.shutdown()
+    last = samples[-1]
+    assert last.position_rad == pytest.approx([math.radians(d) for d in robot.joints_deg])
+    assert last.velocity_rad_s == pytest.approx([math.radians(d) for d in robot.joint_vel_deg])
+    stamps = [s.controller_time_us for s in samples]
+    assert stamps == sorted(set(stamps))             # strictly increasing: no repeats
+
+
+def test_feedback_callback_errors_do_not_escape_to_the_sdk_thread():
+    robot = FakeRobot()
+    conn = make(robot)
+    conn.feedback._listener = lambda sample: 1 / 0
+    initialize(conn)                                 # samples are still counted as new
+    conn.shutdown()
+    assert conn._cycle_errors > 0
+
+
+def test_no_feedback_reaches_the_monitor_after_shutdown():
+    robot = FakeRobot()
+    conn = make(robot)
+    initialize(conn)
+    conn.shutdown()
+    count = conn.feedback.new_count
+    threading.Event().wait(0.05)
+    assert conn.feedback.new_count == count
+
+
+# Startup: failures after changes ----------------------------------------------------------
 
 
 def test_homing_timeout_fails_startup_and_shutdown_deactivates():

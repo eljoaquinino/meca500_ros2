@@ -8,4 +8,5 @@ meca500_driver:
     activate_timeout_s: 30.0     # ActivateRobot (mecademicpy default for Meca500)
     home_timeout_s: 40.0         # Home (mecademicpy default)
     monitoring_interval_s: 0.01  # D18: 100 Hz monitoring
-    fresh_data_timeout_s: 1.0    # startup needs an advancing controller timestamp within this
+    fresh_data_timeout_s: 1.0    # startup needs new measured joint samples within this
+    stale_timeout_s: 0.25        # no new measured sample for this long: READY -> FAULT

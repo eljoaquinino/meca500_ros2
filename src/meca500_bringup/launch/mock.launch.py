@@ -39,7 +39,6 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription
-from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -49,19 +48,18 @@ from moveit_configs_utils.launch_utils import DeclareBooleanLaunchArg
 def generate_launch_description():
     """Return the mock launch description."""
     share = Path(get_package_share_directory('meca500_moveit_config'))
+    bringup = Path(get_package_share_directory('meca500_bringup'))
 
-    def include(name, condition=None):
-        return IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(str(share / 'launch' / f'{name}.launch.py')),
-            condition=condition)
+    def include(path, arguments=None):
+        return IncludeLaunchDescription(PythonLaunchDescriptionSource(str(path)),
+                                        launch_arguments=(arguments or {}).items())
 
     return LaunchDescription([
         DeclareBooleanLaunchArg('use_rviz', default_value=True,
                                 description='Start RViz with the MotionPlanning panel'),
-        # Publishes TF from /joint_states and serves /robot_description.
-        include('rsp'),
-        include('move_group'),
-        include('moveit_rviz', condition=IfCondition(LaunchConfiguration('use_rviz'))),
+        # robot_state_publisher, move_group and RViz, shared with simulation.launch.py (D27).
+        include(bringup / 'launch' / 'moveit_common.launch.py',
+                {'use_rviz': LaunchConfiguration('use_rviz')}),
         # Controller manager running the mock hardware at update_rate (100 Hz).
         Node(
             package='controller_manager',
@@ -70,5 +68,5 @@ def generate_launch_description():
             remappings=[('/controller_manager/robot_description', '/robot_description')],
         ),
         # Loads joint_state_broadcaster and meca_arm_controller.
-        include('spawn_controllers'),
+        include(share / 'launch' / 'spawn_controllers.launch.py'),
     ])

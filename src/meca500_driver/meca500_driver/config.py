@@ -57,8 +57,10 @@ class DriverConfig:
     home_timeout_s: float = 40.0
     # Monitoring period requested from the controller (D18: 100 Hz target).
     monitoring_interval_s: float = 0.01
-    # Startup requires a controller timestamp that advances within this time.
+    # Startup requires new measured joint samples (advancing controller timestamp) within this.
     fresh_data_timeout_s: float = 1.0
+    # Feedback is stale once no new measured sample has arrived for this long (READY -> FAULT).
+    stale_timeout_s: float = 0.25
 
     def __post_init__(self):
         """Reject invalid values; the dataclass is frozen afterwards."""
@@ -76,6 +78,9 @@ class DriverConfig:
         # Range accepted by SetMonitoringInterval per the programming manual.
         if not 0.001 <= self.monitoring_interval_s <= 1.0:
             raise ConfigError('monitoring_interval_s: must be within [0.001, 1.0]')
+        # At least two intervals, so a single late cycle is not reported as stale feedback.
+        if self.stale_timeout_s < 2.0 * self.monitoring_interval_s:
+            raise ConfigError('stale_timeout_s: must be >= 2 * monitoring_interval_s')
 
     @classmethod
     def defaults(cls):

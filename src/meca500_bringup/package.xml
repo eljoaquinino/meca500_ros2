@@ -16,8 +16,10 @@
   <exec_depend>meca500_driver</exec_depend>
   <exec_depend>meca500_moveit_config</exec_depend>
   <exec_depend>moveit_configs_utils</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <test_depend>control_msgs</test_depend>
   <test_depend>launch_testing</test_depend>
@@ -27,6 +29,7 @@
   <test_depend>python3-pytest</test_depend>
   <test_depend>rclpy</test_depend>
   <test_depend>sensor_msgs</test_depend>
+  <test_depend>tf2_ros</test_depend>
   <test_depend>std_msgs</test_depend>
 
   <export>

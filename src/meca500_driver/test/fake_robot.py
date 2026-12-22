@@ -30,19 +30,28 @@
 Test-only fake of the subset of mecademicpy.robot.Robot used by the driver (design D37).
 
 It models controller *state*, not physics: activation, homing, simulation mode, errors,
-safety stops, the connection watchdog and an advancing real-time timestamp. It reuses the
-SDK's own status classes and exceptions so field names cannot drift from the real API.
+safety stops, the connection watchdog and the cyclic monitoring feed. It reuses the SDK's own
+status, real-time data classes and exceptions so field names cannot drift from the real API.
+
+Monitoring feed: while connected, a thread plays the SDK's callback thread. Every monitoring
+interval it advances the controller timestamp, builds a RobotRtData snapshot the way the SDK
+does at cycle end (optional fields not enabled are left disabled and zeroed) and calls the
+registered on_end_of_cycle callback. Knobs simulate stale, repeated, gapped and incomplete feeds.
 
 Safety invariants are enforced here, independent of the test asserting them:
 ActivateRobot() without simulation, and DeactivateSim() at all, raise AssertionError.
 """
 
+import threading
+import time
 import types
 
+from mecademicpy.mx_robot_def import MX_ROBOT_CFG_DEFAULT_MONITORING_INTERVAL
 from mecademicpy.mx_robot_def import MxRobotSimulationMode as SimMode
+from mecademicpy.mx_robot_def import MxRobotStatusCode as StatusCode
 from mecademicpy.robot_classes import (
-    CommunicationError, InvalidStateError, RobotSafetyStatus, RobotStatus, RobotVersion,
-    RtDataUpdateType, TimeoutException, TimestampedData)
+    CommunicationError, InvalidStateError, RobotRtData, RobotSafetyStatus, RobotStatus,
+    RobotVersion, TimeoutException)
 
 
 class FakeRobot:
@@ -61,9 +70,23 @@ class FakeRobot:
         self.fail = {}                  # method name -> exception raised when called
         self.sim_confirms = True        # False: ActivateSim is accepted but never takes effect
         self.sim_reports = None         # report this mode instead of the requested one
-        self.feedback_advances = True   # False: real-time timestamp frozen (stale data)
+        # Monitoring feed.
+        self.joints_deg = [0.0] * 6     # measured (and target) joint position, degrees
+        self.joint_vel_deg = [0.0] * 6  # measured joint velocity, deg/s
+        self.cycles_running = True      # False: no cycles at all (silent feed)
+        self.feedback_advances = True   # False: cycles continue, controller timestamp frozen
+        self.skip_cycles = 0            # next cycle's timestamp jumps this many extra intervals
+        self.withhold = set()           # status codes not sent even if enabled (incomplete)
+        self.rt_monitoring = set()      # enabled optional fields (SetRealTimeMonitoring)
+        self.rt_monitoring_ignored = False  # SetRealTimeMonitoring accepted but not applied
+        self.rt_reads = 0               # GetRobotRtData calls (not in `calls`: too many)
+        self.cycles = 0
+        self._callbacks = None
+        self._lock = threading.Lock()
+        self._snapshot = RobotRtData(6)
+        self._cycle_thread = None
         self.stops_after_clear = True   # False: end-of-block never reported after ClearMotion
-        self.monitoring_interval = None
+        self.monitoring_interval = MX_ROBOT_CFG_DEFAULT_MONITORING_INTERVAL
         self.dropped_with_watchdog = False  # disconnected while the watchdog was enabled
         self.watchdog_off_delay = 0     # status reads before a watchdog disable takes effect
         self.watchdog_off_never = False  # the controller never applies the disable
@@ -95,6 +118,10 @@ class FakeRobot:
             'timeout': timeout, 'set_rtc': set_rtc}
         self.connected = True
 
+        if self._callbacks is not None and self._callbacks.on_end_of_cycle is not None:
+            self._cycle_thread = threading.Thread(target=self._cycle_loop, daemon=True)
+            self._cycle_thread.start()
+
     def IsConnected(self):
         return self.connected
 
@@ -103,6 +130,17 @@ class FakeRobot:
         if self.connected and self.status.connection_watchdog_enabled:
             self.dropped_with_watchdog = True
         self.connected = False
+        # Like the SDK: the callback thread is stopped and joined before Disconnect returns.
+        if self._cycle_thread is not None:
+            self._cycle_thread.join(timeout=2.0)
+            self._cycle_thread = None
+
+    def RegisterCallbacks(self, callbacks, run_callbacks_in_separate_thread):
+        self._call('RegisterCallbacks', require_connection=False)
+        if self.connected:
+            raise InvalidStateError('Callbacks cannot be set if already connected.')
+        assert run_callbacks_in_separate_thread, 'FAKE: driver relies on a callback thread'
+        self._callbacks = callbacks
 
     def AutoConnectionWatchdog(self, enable, timeout=0, message=None):
         self._call('AutoConnectionWatchdog')
@@ -133,17 +171,56 @@ class FakeRobot:
         self._call('GetSafetyStatus')
         return self.safety.copy()
 
-    def GetRtTargetJointPos(self, include_timestamp=False, synchronous_update=True, timeout=None):
-        self._call('GetRtTargetJointPos')
-        if self.feedback_advances:
-            self._timestamp_us += 10_000
-        data = TimestampedData(self._timestamp_us, [0.0] * 6,
-                               RtDataUpdateType.MX_RT_DATA_UPDATE_TYPE_CYCLICAL)
-        return data if include_timestamp else data.data
-
     def SetMonitoringInterval(self, t):
         self._call('SetMonitoringInterval')
         self.monitoring_interval = t
+
+    def SetRealTimeMonitoring(self, *events):
+        self._call('SetRealTimeMonitoring')
+        if not self.rt_monitoring_ignored:
+            self.rt_monitoring = {StatusCode(e) for e in events}   # replaces, not cumulative
+
+    def GetRealTimeMonitoring(self, timeout=None):
+        self._call('GetRealTimeMonitoring')
+        return sorted(self.rt_monitoring)
+
+    def GetRobotRtData(self, synchronous_update=False, timeout=None):
+        assert not synchronous_update, 'FAKE: feedback must read the cache, not query'
+        if not self.connected:
+            raise CommunicationError('GetRobotRtData: not connected')
+        with self._lock:
+            self.rt_reads += 1
+            return self._snapshot.copy()
+
+    # Monitoring feed -------------------------------------------------------------------
+
+    def _cycle_loop(self):
+        # Absolute schedule like the controller's clock: no drift from sleep overhead.
+        next_cycle = time.monotonic()
+        while self.connected:
+            next_cycle += self.monitoring_interval
+            time.sleep(max(0.0, next_cycle - time.monotonic()))
+            if self.connected and self.cycles_running:
+                self._cycle()
+                self._callbacks.on_end_of_cycle()
+
+    def _cycle(self):
+        """Build the snapshot the SDK would hold after this cycle's CYCLE_END."""
+        with self._lock:
+            if self.feedback_advances:
+                interval_us = round(self.monitoring_interval * 1e6)
+                self._timestamp_us += interval_us * (1 + self.skip_cycles)
+                self.skip_cycles = 0
+            ts = self._timestamp_us
+            rt = RobotRtData(6)
+            rt.rt_target_joint_pos.update_from_data(ts, list(self.joints_deg))
+            sent = self.rt_monitoring - self.withhold
+            if StatusCode.MX_ST_RT_JOINT_POS in sent:
+                rt.rt_joint_pos.update_from_data(ts, list(self.joints_deg))
+            if StatusCode.MX_ST_RT_JOINT_VEL in sent:
+                rt.rt_joint_vel.update_from_data(ts, list(self.joint_vel_deg))
+            self._snapshot = rt
+            self.cycles += 1
 
     # Simulation ------------------------------------------------------------------------
 

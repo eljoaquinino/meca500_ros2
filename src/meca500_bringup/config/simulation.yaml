@@ -1,6 +1,13 @@
-# Controller-simulation settings (design D28). Precedence, lowest to highest:
-#   meca500_driver/config/driver.yaml  <  this file  <  launch overrides (robot_ip:=...).
-# Recording choices (phase 7) and RViz enablement (phase 4) will be added here.
+# Controller-simulation settings (design D28). Read by simulation.launch.py, validated there
+# (launch section) and by the driver (driver section). Precedence, lowest to highest:
+#   meca500_driver/config/driver.yaml  <  this file  <  launch overrides (robot_ip:=, use_rviz:=).
+# Recording choices will be added here in phase 7.
+
+# Launch settings (not ROS parameters).
+launch:
+  use_rviz: true              # start RViz with the MotionPlanning panel
+
+# Driver parameters, merged over meca500_driver/config/driver.yaml.
 meca500_driver:
   ros__parameters:
     robot_ip: 192.168.0.100   # Meca500 factory default; set to your controller's address

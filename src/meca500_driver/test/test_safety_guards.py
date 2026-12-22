@@ -50,3 +50,15 @@ def test_no_forbidden_calls(path):
     hits = [line for line in code if FORBIDDEN.search(line)]
     # Only the docstring statement of the rule itself is allowed.
     assert all('never' in line.lower() for line in hits), hits
+
+
+# TODO(phase5): remove when the timed executor adds the first motion commands; its own tests
+# then cover what is sent. Until then the driver must not be able to move the arm at all.
+MOTION = re.compile(r'\b(Move[A-Z]\w*|SetJointVel\w*|SetCartVel\w*|ResumeMotion|StartProgram)\b')
+
+
+@pytest.mark.parametrize('path', SOURCES, ids=lambda p: p.name)
+def test_no_motion_commands_before_phase_5(path):
+    code = [line for line in path.read_text().splitlines()
+            if not line.lstrip().startswith('#')]
+    assert not [line for line in code if MOTION.search(line)]

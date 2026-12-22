@@ -32,15 +32,18 @@ pixi run check          # lint + test (offline gate)
 
 ## Status
 
-Phase 3 of 8: controller connection, verified real-time simulation startup and shutdown
-(offline tests and manual MecaPortal checks pass). No trajectory execution yet.
+Phase 4 of 8: live simulated feedback (offline tests and manual controller checks pass). The driver
+publishes measured `/joint_states` from the controller's real-time simulation; RViz and
+move_group follow it. No trajectory execution yet: Plan works, Execute does not.
 
 ```bash
 pixi run build
 pixi run ros2 launch meca500_bringup mock.launch.py              # with RViz
 pixi run ros2 launch meca500_bringup mock.launch.py use_rviz:=false
-# Controller simulation (driver only in phase 3). MecaPortal must be in monitoring mode.
+# Controller simulation: driver + MoveIt + RViz. MecaPortal must be in monitoring mode.
 pixi run ros2 launch meca500_bringup simulation.launch.py robot_ip:=192.168.0.100
+pixi run ros2 launch meca500_bringup simulation.launch.py use_rviz:=false
+pixi run ros2 topic hz /joint_states
 pixi run ros2 topic echo /meca500/driver_state --qos-durability transient_local
 ```
 

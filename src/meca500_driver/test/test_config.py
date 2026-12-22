@@ -38,6 +38,7 @@ def test_defaults_are_valid():
     cfg = DriverConfig()
     assert cfg.robot_ip == '192.168.0.100'
     assert cfg.monitoring_interval_s == 0.01
+    assert cfg.stale_timeout_s == 0.25
 
 
 def test_frozen():
@@ -58,6 +59,8 @@ def test_from_mapping_accepts_ints_for_floats():
     ({'command_timeout_s': '5'}, 'expected float'),
     ({'command_timeout_s': True}, 'expected float'),
     ({'robot_ipp': '10.0.0.1'}, 'unknown'),
+    ({'stale_timeout_s': 0.015}, 'stale_timeout_s'),              # < 2 monitoring intervals
+    ({'stale_timeout_s': 0.5, 'monitoring_interval_s': 0.3}, 'stale_timeout_s'),
 ])
 def test_invalid_values_are_rejected(values, words):
     with pytest.raises(ConfigError, match=words):

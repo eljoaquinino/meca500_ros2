@@ -29,8 +29,12 @@
 """
 Controller connection: verified simulation startup and orderly shutdown (D03, D04, D30, D31).
 
-All methods are blocking and must be called from the driver's single command worker (D22).
-Every wait is bounded by DriverConfig. This module issues no motion commands.
+All public methods are blocking and must be called from the driver's single command worker
+(D22). Every wait is bounded by DriverConfig. This module issues no motion commands.
+
+Feedback (D16): the SDK calls _on_cycle on its own callback thread at the end of every
+monitoring cycle. It only reads the SDK's cached snapshot (nothing is sent to the controller)
+and hands the measured joint position and velocity to the FeedbackMonitor.
 
 Safety rule: ActivateRobot() is sent only after a fresh status read, taken immediately
 before it, reports MX_SIM_MODE_REAL_TIME. DeactivateSim() is never sent.
@@ -41,13 +45,22 @@ import dataclasses
 import logging
 import time
 
+from meca500_driver.feedback import FeedbackMonitor
 from mecademicpy.mx_robot_def import MxRobotSimulationMode as SimMode
-from mecademicpy.robot_classes import MecademicException, SetRtcMode
+from mecademicpy.mx_robot_def import MxRobotStatusCode as StatusCode
+from mecademicpy.robot_classes import MecademicException, RobotCallbacks, SetRtcMode
 
 # Below this firmware the status reports simulation only as on/off (legacy format), so
 # real-time cannot be told apart from fast simulation. mecademicpy enables the JSON status,
 # which carries the MxRobotSimulationMode value, from 11.1.5.
 MIN_FIRMWARE = (11, 1, 5)
+
+# Optional cyclic data the driver needs (off by default): measured joint position (2210,
+# degrees) and velocity (2212, deg/s). SetRealTimeMonitoring replaces the enabled set.
+RT_MONITORING = (StatusCode.MX_ST_RT_JOINT_POS, StatusCode.MX_ST_RT_JOINT_VEL)
+
+# Startup requires this many new samples after monitoring is configured: the feed is moving.
+FRESH_SAMPLES_REQUIRED = 2
 
 
 class InitError(RuntimeError):
@@ -88,10 +101,12 @@ def default_robot_factory():
 class RobotConnection:
     """Owns one mecademicpy Robot in control mode, in asynchronous mode."""
 
-    def __init__(self, config, robot_factory=default_robot_factory, logger=None):
+    def __init__(self, config, robot_factory=default_robot_factory, logger=None, feedback=None):
         self._cfg = config
         self._factory = robot_factory
         self._log = logger or logging.getLogger(__name__)
+        self.feedback = feedback or FeedbackMonitor(config.monitoring_interval_s)
+        self._cycle_errors = 0
         self._robot = None
         self._activation_sent = False   # this driver issued ActivateRobot in this session
         self._watchdog_enabled = False  # this driver enabled the connection watchdog
@@ -108,6 +123,11 @@ class RobotConnection:
         cfg = self._cfg
         with self._step(abort, f'connect to {cfg.robot_ip} (is MecaPortal in monitoring mode?)'):
             self._robot = self._factory()
+            # Feedback arrives on the SDK's own callback thread (must be registered before
+            # Connect); the command worker never blocks it.
+            callbacks = RobotCallbacks()
+            callbacks.on_end_of_cycle = self._on_cycle
+            self._robot.RegisterCallbacks(callbacks, run_callbacks_in_separate_thread=True)
             # Control mode, asynchronous; keep the controller clock; let our shutdown, not the
             # SDK, decide what to do after a failed call.
             self._robot.Connect(address=cfg.robot_ip, enable_synchronous_mode=False,
@@ -155,8 +175,9 @@ class RobotConnection:
             robot.Home()
             robot.WaitHomed(timeout=cfg.home_timeout_s)
         # Activation restores the default monitoring interval, so set it afterwards.
-        with self._step(abort, 'set monitoring interval'):
+        with self._step(abort, 'configure monitoring'):
             robot.SetMonitoringInterval(cfg.monitoring_interval_s)
+            robot.SetRealTimeMonitoring(*RT_MONITORING)
 
         # 5. Final verification of the whole ready state.
         status = self._check_no_reset_required(abort)
@@ -165,6 +186,11 @@ class RobotConnection:
             raise InitError(f'not activated and homed after startup: {status}')
         if not status.connection_watchdog_enabled:
             raise InitError('controller does not report the connection watchdog as enabled')
+        with self._step(abort, 'read real-time monitoring settings'):
+            enabled = set(robot.GetRealTimeMonitoring(timeout=cfg.command_timeout_s))
+        missing = [code.name for code in RT_MONITORING if code not in enabled]
+        if missing:
+            raise InitError(f'controller did not enable real-time monitoring of {missing}')
         self._wait_fresh_data(abort)
         self._log.info(f'controller ready: firmware {version}, {status}')
 
@@ -189,19 +215,39 @@ class RobotConnection:
                                  f'expected {SimMode.MX_SIM_MODE_REAL_TIME.name}')
 
     def _wait_fresh_data(self, abort):
-        """Require a controller timestamp that advances, not merely a cached value (D16)."""
-        deadline = time.monotonic() + self._cfg.fresh_data_timeout_s
-        first = None
-        while time.monotonic() < deadline:
-            with self._step(abort, 'read real-time data'):
-                sample = self._robot.GetRtTargetJointPos(include_timestamp=True,
-                                                         synchronous_update=False)
-            if first is None:
-                first = sample.timestamp
-            elif sample.timestamp > first:
-                return
-            time.sleep(self._cfg.monitoring_interval_s)
-        raise InitError(f'no fresh real-time data within {self._cfg.fresh_data_timeout_s} s')
+        """Require new measured samples through the real feedback path, not a cached value."""
+        target = self.feedback.new_count + FRESH_SAMPLES_REQUIRED
+        if self.feedback.wait_new(target, self._cfg.fresh_data_timeout_s, abort):
+            return
+        if abort.is_set():
+            raise InitAborted('shutdown requested before: fresh joint feedback')
+        raise InitError(f'no fresh measured joint feedback within '
+                        f'{self._cfg.fresh_data_timeout_s} s')
+
+    # Feedback (SDK callback thread) ----------------------------------------------------
+
+    def _on_cycle(self):
+        """
+        End of one monitoring cycle: pass the measured position and velocity to the monitor.
+
+        GetRobotRtData returns the SDK's atomic per-cycle snapshot; in it, an optional field the
+        controller did not send this cycle is disabled and zeroed, so it must never be used.
+        Must not raise: an exception would end the SDK's callback thread.
+        """
+        robot = self._robot
+        if robot is None:
+            return
+        try:
+            rt = robot.GetRobotRtData(synchronous_update=False)
+            pos, vel = rt.rt_joint_pos, rt.rt_joint_vel
+            if pos.enabled and vel.enabled and pos.timestamp == vel.timestamp:
+                self.feedback.accept(pos.timestamp, pos.data, vel.data)
+            else:
+                self.feedback.accept(pos.timestamp, None, None)  # counted as incomplete
+        except Exception as e:  # noqa: B902 - keep the SDK thread alive; staleness will show
+            self._cycle_errors += 1
+            if self._cycle_errors == 1:
+                self._log.error(f'feedback callback failed (further errors not logged): {e!r}')
 
     @contextlib.contextmanager
     def _step(self, abort, what):

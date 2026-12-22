@@ -66,3 +66,22 @@ def test_listener_receives_each_change_with_reason():
     assert seen == [(S.DISCONNECTED, S.INITIALIZING, 'start'),
                     (S.INITIALIZING, S.FAULT, 'reset required')]
     assert sm.reason == 'reset required'
+
+
+def test_transition_from_changes_state_only_if_still_expected():
+    seen = []
+    sm = StateMachine(listener=lambda *a: seen.append(a))
+    sm.transition(S.INITIALIZING)
+    sm.transition(S.READY)
+    assert sm.transition_from(S.READY, S.FAULT, 'stale')
+    assert sm.state is S.FAULT and sm.reason == 'stale'
+    # Another thread got there first (e.g. shutdown): no change, no listener call, no error.
+    seen.clear()
+    assert not sm.transition_from(S.READY, S.FAULT, 'stale again')
+    assert sm.state is S.FAULT and seen == []
+
+
+def test_transition_from_still_enforces_the_diagram():
+    sm = StateMachine()
+    with pytest.raises(IllegalTransition):
+        sm.transition_from(S.DISCONNECTED, S.READY)

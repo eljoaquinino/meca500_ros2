@@ -96,3 +96,22 @@ class StateMachine:
             self._reason = reason
         if self._listener is not None:
             self._listener(old, new, reason)
+
+    def transition_from(self, expected, new, reason=''):
+        """
+        Move from `expected` to `new` only if the state is still `expected`; return whether it did.
+
+        For threads that observe a condition while another thread may change the state first
+        (e.g. the stale-feedback check racing a shutdown).
+        """
+        with self._lock:
+            old = self._state
+            if old is not expected:
+                return False
+            if new not in TRANSITIONS[old]:
+                raise IllegalTransition(f'{old.name} -> {new.name} is not permitted')
+            self._state = new
+            self._reason = reason
+        if self._listener is not None:
+            self._listener(old, new, reason)
+        return True
